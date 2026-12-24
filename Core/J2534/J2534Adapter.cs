@@ -43,7 +43,17 @@ namespace ClonePCM.Core.J2534
             if (!File.Exists(device.FunctionLibrary))
                 throw new FileNotFoundException($"Không tìm thấy driver J2534 DLL: {device.FunctionLibrary}");
 
-            _hLib = NativeMethods.LoadLibrary(device.FunctionLibrary);
+            string dllDir = Path.GetDirectoryName(device.FunctionLibrary);
+            if (!string.IsNullOrEmpty(dllDir))
+                NativeMethods.SetDllDirectory(dllDir);
+            try
+            {
+                _hLib = NativeMethods.LoadLibraryEx(device.FunctionLibrary, IntPtr.Zero, NativeMethods.LOAD_WITH_ALTERED_SEARCH_PATH);
+            }
+            finally
+            {
+                NativeMethods.SetDllDirectory(null);
+            }
             if (_hLib == IntPtr.Zero)
                 throw new InvalidOperationException($"Không nạp được DLL 32-bit: {device.FunctionLibrary} (Win32 Error: {Marshal.GetLastWin32Error()})");
 
