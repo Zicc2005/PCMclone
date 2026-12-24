@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Management;
+using System.Text;
 using System.Threading.Tasks;
 using ClonePCM.Models;
 
@@ -33,32 +34,53 @@ namespace ClonePCM.Core.J2534
                         if (lower.Contains(kw)) { match = true; break; }
                     }
                     if (match)
-                        found.Add($"{name} [{devId}]");
+                    {
+                        string viName = TranslatePnPNameToVietnamese(name);
+                        found.Add($"{viName} [{devId}]");
+                    }
                 }
             }
             catch (Exception ex)
             {
-                found.Add($"(Không đọc được WMI PnP: {ex.Message})");
+                found.Add($"(Không đọc được danh sách thiết bị Windows: {ex.Message})");
             }
             return found;
         }
 
-        public static async Task<int> ProbeAllJ2534Async(List<J2534DeviceInfo> devices, Action<string> log)
+        private static string TranslatePnPNameToVietnamese(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return name;
+            return name
+                .Replace("蓝牙链接上的标准串行", "Cổng nối tiếp chuẩn qua Bluetooth")
+                .Replace("通信端口", "Cổng giao tiếp (COM)")
+                .Replace("USB 串行设备", "Thiết bị nối tiếp USB");
+        }
+
+        public static async Task<(int ReadyCount, string ReportText)> ProbeAllJ2534Async(List<J2534DeviceInfo> devices, Action<string> log)
         {
             return await Task.Run(() =>
             {
-                log?.Invoke("=== BẮT ĐẦU DÒ PHẦN CỨNG ĐANG CẮM ===");
+                var sb = new StringBuilder();
+                void Emit(string line)
+                {
+                    sb.AppendLine(line);
+                    log?.Invoke(line);
+                }
+
+                Emit("=== KẾT QUẢ DÒ PHẦN CỨNG ĐANG CẮM ===");
 
                 var usbList = ListPluggedUsbVciDevices();
+                string usbBlob = string.Join("\n", usbList).ToLowerInvariant();
+
                 if (usbList.Count == 0)
                 {
-                    log?.Invoke("[USB/COM] Không thấy thiết bị VCI/COM/Scanmatik nào đang cắm trên Windows.");
+                    Emit("[USB/COM] Không thấy thiết bị VCI/COM/Scanmatik nào đang cắm trên Windows.");
                 }
                 else
                 {
-                    log?.Invoke($"[USB/COM] Phát hiện {usbList.Count} thiết bị liên quan đang cắm:");
+                    Emit($"[USB/COM] Phát hiện {usbList.Count} thiết bị liên quan đang cắm:");
                     foreach (var u in usbList)
-                        log?.Invoke($"   • {u}");
+                        Emit($"   • {u}");
                 }
 
                 int readyCount = 0;
@@ -67,6 +89,14 @@ namespace ClonePCM.Core.J2534
                     if (dev.IsMock) continue;
                     dev.IsPhysicallyDetected = false;
 
+                    // Driver DTS650 / MX2 tự bật hộp thoại tiếng Trung từ bên trong DLL nếu không có cáp USB
+                    string lowerName = dev.Name.ToLowerInvariant();
+                    if ((lowerName.Contains("dts") || lowerName.Contains("mx2")) && !usbBlob.Contains("dts") && !usbBlob.Contains("mx2"))
+                    {
+                        Emit($"[J2534 ✖ Chưa cắm] {dev.Name} -> Không thấy phần cứng USB tương ứng đang cắm.");
+                        continue;
+                    }
+
                     try
                     {
                         using var adapter = new J2534Adapter();
@@ -74,19 +104,19 @@ namespace ClonePCM.Core.J2534
                         double vbatt = adapter.ReadBatteryVoltage();
                         dev.IsPhysicallyDetected = true;
                         readyCount++;
-                        log?.Invoke($"[J2534 ✅ SẴN SÀNG] {dev.Name} | FW: {adapter.FirmwareVersion} | Điện áp: {vbatt:0.0}V");
+                        Emit($"[J2534 ✅ SẴN SÀNG] {dev.Name} | FW: {adapter.FirmwareVersion} | Điện áp: {vbatt:0.0}V");
                     }
                     catch (Exception ex)
                     {
-                        log?.Invoke($"[J2534 ✖ Chưa cắm/Lỗi] {dev.Name} -> {ex.Message}");
+                        Emit($"[J2534 ✖ Chưa cắm/Lỗi] {dev.Name} -> {ex.Message}");
                     }
                 }
 
-                log?.Invoke(readyCount > 0
-                    ? $"=== KẾT QUẢ: Tìm thấy {readyCount} cáp J2534 thật đang cắm sẵn! ==="
-                    : "=== KẾT QUẢ: Không có cáp J2534 thật nào đang cắm (hoặc đang bị phần mềm khác giữ cổng). ===");
+                Emit(readyCount > 0
+                    ? $"=== TỔNG KẾT: Tìm thấy {readyCount} cáp J2534 thật đang cắm sẵn! ==="
+                    : "=== TỔNG KẾT: Không có cáp J2534 thật nào đang cắm vào máy. ===");
 
-                return readyCount;
+                return (readyCount, sb.ToString());
             });
         }
     }

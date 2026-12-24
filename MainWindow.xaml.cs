@@ -104,11 +104,10 @@ namespace ClonePCM
             }
 
             ProbeBtn.IsEnabled = false;
-            MainTabs.SelectedIndex = 1; // Chuyển sang tab Nạp ECU để xem Console Log trực tiếp
             try
             {
                 var devs = J2534RegistryScanner.ScanDevices(includeMock: true);
-                int ready = await HardwareProbe.ProbeAllJ2534Async(devs, AppendLog);
+                var (ready, report) = await HardwareProbe.ProbeAllJ2534Async(devs, AppendLog);
 
                 devs = devs
                     .OrderByDescending(d => d.IsPhysicallyDetected)
@@ -122,6 +121,9 @@ namespace ClonePCM
                 FooterStatusText.Text = ready > 0
                     ? $"Dò thấy {ready} cáp J2534 thật đang cắm sẵn."
                     : "Không phát hiện cáp J2534 thật nào đang cắm vào máy.";
+
+                MessageBox.Show(report, "Kết quả dò cáp J2534", MessageBoxButton.OK,
+                    ready > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }
             finally
             {
