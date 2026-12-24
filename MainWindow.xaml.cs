@@ -29,6 +29,7 @@ namespace ClonePCM
         public MainWindow()
         {
             InitializeComponent();
+            Title = $"ClonePCM Pro v{GitHubAutoUpdater.CurrentVersion} — Chẩn đoán & Nạp ECU J2534 (Tiếng Việt)";
             LoadCatalog();
             RefreshDevices();
             AppendLog("ClonePCM Pro (Tiếng Việt) đã sẵn sàng. Chọn cáp J2534 hoặc cáp Giả lập Test ở thanh trên cùng.");

@@ -49,32 +49,45 @@ namespace ClonePCM.Core.J2534
             try
             {
                 _hLib = NativeMethods.LoadLibraryEx(device.FunctionLibrary, IntPtr.Zero, NativeMethods.LOAD_WITH_ALTERED_SEARCH_PATH);
+                if (_hLib == IntPtr.Zero)
+                    throw new InvalidOperationException($"Không nạp được DLL 32-bit: {device.FunctionLibrary} (Win32 Error: {Marshal.GetLastWin32Error()})");
+
+                _open = GetProc<PassThruOpenDelegate>("PassThruOpen");
+                _close = GetProc<PassThruCloseDelegate>("PassThruClose");
+                _connect = GetProc<PassThruConnectDelegate>("PassThruConnect");
+                _disconnect = GetProc<PassThruDisconnectDelegate>("PassThruDisconnect");
+                _readMsgs = GetProc<PassThruReadMsgsDelegate>("PassThruReadMsgs");
+                _writeMsgs = GetProc<PassThruWriteMsgsDelegate>("PassThruWriteMsgs");
+                _startFilter = GetProc<PassThruStartMsgFilterDelegate>("PassThruStartMsgFilter");
+                _stopFilter = GetProc<PassThruStopMsgFilterDelegate>("PassThruStopMsgFilter");
+                _ioctl = GetProc<PassThruIoctlDelegate>("PassThruIoctl");
+                _readVersion = GetProc<PassThruReadVersionDelegate>("PassThruReadVersion");
+                _getLastError = GetProc<PassThruGetLastErrorDelegate>("PassThruGetLastError");
+                _setVoltage = GetProcOptional<PassThruSetProgrammingVoltageDelegate>("PassThruSetProgrammingVoltage");
+                _execPrivateCmd = GetProcOptional<ExecPrivateCmdDelegate>("ExecPrivateCmd");
+                _hasPrivateCmd = _execPrivateCmd != null;
+
+                int rc = _open(IntPtr.Zero, out _deviceId);
+                if (rc != J2534Const.STATUS_NOERROR && !string.IsNullOrWhiteSpace(device.Name))
+                {
+                    IntPtr pName = Marshal.StringToHGlobalAnsi(device.Name);
+                    try
+                    {
+                        int rc2 = _open(pName, out _deviceId);
+                        if (rc2 == J2534Const.STATUS_NOERROR) rc = rc2;
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(pName);
+                    }
+                }
+                if (rc != J2534Const.STATUS_NOERROR)
+                    throw new InvalidOperationException($"PassThruOpen thất bại (Mã {rc}) [{device.FunctionLibrary}]: {ReadLastErrorText()}");
             }
             finally
             {
                 NativeMethods.SetDllDirectory(null);
             }
-            if (_hLib == IntPtr.Zero)
-                throw new InvalidOperationException($"Không nạp được DLL 32-bit: {device.FunctionLibrary} (Win32 Error: {Marshal.GetLastWin32Error()})");
-
-            _open = GetProc<PassThruOpenDelegate>("PassThruOpen");
-            _close = GetProc<PassThruCloseDelegate>("PassThruClose");
-            _connect = GetProc<PassThruConnectDelegate>("PassThruConnect");
-            _disconnect = GetProc<PassThruDisconnectDelegate>("PassThruDisconnect");
-            _readMsgs = GetProc<PassThruReadMsgsDelegate>("PassThruReadMsgs");
-            _writeMsgs = GetProc<PassThruWriteMsgsDelegate>("PassThruWriteMsgs");
-            _startFilter = GetProc<PassThruStartMsgFilterDelegate>("PassThruStartMsgFilter");
-            _stopFilter = GetProc<PassThruStopMsgFilterDelegate>("PassThruStopMsgFilter");
-            _ioctl = GetProc<PassThruIoctlDelegate>("PassThruIoctl");
-            _readVersion = GetProc<PassThruReadVersionDelegate>("PassThruReadVersion");
-            _getLastError = GetProc<PassThruGetLastErrorDelegate>("PassThruGetLastError");
-            _setVoltage = GetProcOptional<PassThruSetProgrammingVoltageDelegate>("PassThruSetProgrammingVoltage");
-            _execPrivateCmd = GetProcOptional<ExecPrivateCmdDelegate>("ExecPrivateCmd");
-            _hasPrivateCmd = _execPrivateCmd != null;
-
-            int rc = _open(IntPtr.Zero, out _deviceId);
-            if (rc != J2534Const.STATUS_NOERROR)
-                throw new InvalidOperationException($"PassThruOpen thất bại (Mã {rc}): {ReadLastErrorText()}");
 
             CurrentDevice = device;
             IsConnected = true;
