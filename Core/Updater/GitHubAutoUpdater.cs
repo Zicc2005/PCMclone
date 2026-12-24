@@ -28,7 +28,7 @@ namespace ClonePCM.Core.Updater
 
     public static class GitHubAutoUpdater
     {
-        public const string CurrentVersion = "1.0.2";
+        public const string CurrentVersion = "1.0.3";
 
         // Đổi thành "username/clonePCM" sau khi tạo repo GitHub (hoặc đặt file update_repo.txt cạnh .exe)
         public const string DefaultRepo = "Zicc2005/PCMclone";

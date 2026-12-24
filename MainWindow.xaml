@@ -20,6 +20,7 @@
                     <TextBlock Text="Cáp J2534:" Foreground="#9CA3AF" VerticalAlignment="Center" Margin="0,0,6,0"/>
                     <ComboBox x:Name="DeviceCombo" Width="320" Height="28" DisplayMemberPath="DisplayName" VerticalContentAlignment="Center"/>
                     <Button Content="Quét cáp" Click="ScanDevices_Click" Style="{StaticResource DarkBtn}" Margin="8,0,0,0"/>
+                    <Button x:Name="ProbeBtn" Content="🔎 Dò cáp đang cắm" Click="ProbeDevices_Click" Style="{StaticResource DarkBtn}" Margin="6,0,0,0" ToolTip="Tự động kiểm tra toàn bộ cổng USB/COM và thử mở từng driver J2534 xem có cáp nào đang cắm thật không"/>
                     <Button x:Name="ConnectBtn" Content="Kết nối" Click="ConnectDevice_Click" Style="{StaticResource PrimaryBtn}" Margin="8,0,0,0"/>
                 </StackPanel>
 

@@ -56,10 +56,11 @@ namespace ClonePCM.Models
         public bool SupportsIso14230 { get; set; }
         public bool SupportsAutoPower { get; set; } // True cho SM2/SM3/ABTX-Flash/ECU-PGMR
         public bool IsMock { get; set; }
+        public bool IsPhysicallyDetected { get; set; }
 
         public string DisplayName => IsMock
             ? $"{Name} [GIẢ LẬP TEST]"
-            : $"{Name} ({(SupportsAutoPower ? "AutoPower T15" : "ManualPower")})";
+            : $"{(IsPhysicallyDetected ? "✅ [ĐANG CẮM] " : "")}{Name} ({(SupportsAutoPower ? "AutoPower T15" : "ManualPower")})";
     }
 
     public class FlashOperationResult

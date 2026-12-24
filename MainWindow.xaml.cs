@@ -95,6 +95,40 @@ namespace ClonePCM
 
         private void ScanDevices_Click(object sender, RoutedEventArgs e) => RefreshDevices();
 
+        private async void ProbeDevices_Click(object sender, RoutedEventArgs e)
+        {
+            if (_transport != null && _transport.IsConnected)
+            {
+                MessageBox.Show("Hãy bấm 'Ngắt kết nối' trước khi dò toàn bộ cáp.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            ProbeBtn.IsEnabled = false;
+            MainTabs.SelectedIndex = 1; // Chuyển sang tab Nạp ECU để xem Console Log trực tiếp
+            try
+            {
+                var devs = J2534RegistryScanner.ScanDevices(includeMock: true);
+                int ready = await HardwareProbe.ProbeAllJ2534Async(devs, AppendLog);
+
+                devs = devs
+                    .OrderByDescending(d => d.IsPhysicallyDetected)
+                    .ThenBy(d => d.IsMock)
+                    .ThenByDescending(d => d.SupportsAutoPower)
+                    .ToList();
+
+                DeviceCombo.ItemsSource = devs;
+                if (devs.Count > 0) DeviceCombo.SelectedIndex = 0;
+
+                FooterStatusText.Text = ready > 0
+                    ? $"Dò thấy {ready} cáp J2534 thật đang cắm sẵn."
+                    : "Không phát hiện cáp J2534 thật nào đang cắm vào máy.";
+            }
+            finally
+            {
+                ProbeBtn.IsEnabled = true;
+            }
+        }
+
         private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
         {
             UpdateBtn.IsEnabled = false;
