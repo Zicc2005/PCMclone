@@ -1,0 +1,75 @@
+name: Build and Release ClonePCM
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.0.0)"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Determine Version
+        id: ver
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $v = $env:GITHUB_REF_NAME.TrimStart("v")
+          } else {
+            $v = "${{ github.event.inputs.version }}"
+          }
+          echo "version=$v" >> $env:GITHUB_OUTPUT
+          echo "tag=v$v" >> $env:GITHUB_OUTPUT
+
+      - name: Build ClonePCM Release (x86)
+        shell: pwsh
+        run: |
+          dotnet build ClonePCM.csproj -c Release -p:Version=${{ steps.ver.outputs.version }}
+          Copy-Item "bin\Release\net48\ClonePCM.exe" "ClonePCM_Portable.exe" -Force
+
+      - name: Run Self-Test Suite
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\ClonePCM_Portable.exe" -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "Self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Generate latest.json
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Path ".\ClonePCM_Portable.exe" -Algorithm SHA256).Hash.ToLower()
+          $repo = $env:GITHUB_REPOSITORY
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $manifest = @{
+            version = "${{ steps.ver.outputs.version }}"
+            url     = "https://github.com/$repo/releases/download/$tag/ClonePCM_Portable.exe"
+            sha256  = $hash
+            notes   = "ClonePCM Pro $tag"
+          } | ConvertTo-Json
+          Set-Content -Path "latest.json" -Value $manifest -Encoding UTF8
+          Get-Content "latest.json"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: ClonePCM Pro ${{ steps.ver.outputs.tag }}
+          files: |
+            ClonePCM_Portable.exe
+            latest.json

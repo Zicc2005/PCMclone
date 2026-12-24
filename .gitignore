@@ -1,0 +1,7 @@
+bin/
+obj/
+*.user
+*.suo
+.vs/
+ClonePCM_Portable.exe
+latest.json
