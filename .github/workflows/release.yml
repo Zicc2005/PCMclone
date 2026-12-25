@@ -54,7 +54,7 @@ jobs:
       - name: Build ClonePCM Release (x86)
         shell: pwsh
         run: |
-          dotnet build ClonePCM.csproj -c Release -p:Version=${{ steps.ver.outputs.version }}
+          dotnet build ClonePCM.csproj -c Release -p:Platform=AnyCPU -p:Version=${{ steps.ver.outputs.version }}
           Copy-Item "bin\Release\net48\ClonePCM.exe" "ClonePCM_Portable.exe" -Force
 
       - name: Run Self-Test Suite
