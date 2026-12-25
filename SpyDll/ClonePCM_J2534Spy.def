@@ -1,0 +1,17 @@
+LIBRARY ClonePCM_J2534Spy
+EXPORTS
+    PassThruOpen                    @1
+    PassThruClose                   @2
+    PassThruConnect                 @3
+    PassThruDisconnect              @4
+    PassThruReadMsgs                @5
+    PassThruWriteMsgs               @6
+    PassThruStartMsgFilter          @7
+    PassThruStopMsgFilter           @8
+    PassThruStartPeriodicMsg        @9
+    PassThruStopPeriodicMsg         @10
+    PassThruIoctl                   @11
+    PassThruReadVersion             @12
+    PassThruGetLastError            @13
+    PassThruSetProgrammingVoltage   @14
+    ExecPrivateCmd                  @15

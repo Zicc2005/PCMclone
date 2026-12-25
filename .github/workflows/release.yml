@@ -26,6 +26,11 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      - name: Setup MSVC x86 (for J2534 Spy DLL)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
       - name: Determine Version
         id: ver
         shell: pwsh
@@ -37,6 +42,14 @@ jobs:
           }
           echo "version=$v" >> $env:GITHUB_OUTPUT
           echo "tag=v$v" >> $env:GITHUB_OUTPUT
+
+      - name: Build ClonePCM_J2534Spy.dll (x86 Native)
+        shell: cmd
+        run: |
+          cd SpyDll
+          cl /nologo /O2 /MT /EHsc /LD ClonePCM_J2534Spy.cpp /Fe:ClonePCM_J2534Spy.dll /link /DEF:ClonePCM_J2534Spy.def
+          cd ..
+          powershell -Command "Compress-Archive -Path 'SpyDll\ClonePCM_J2534Spy.dll','SpyDll\Cai_J2534Spy.bat','SpyDll\Go_J2534Spy.bat' -DestinationPath 'ClonePCM_J2534Spy.zip' -Force"
 
       - name: Build ClonePCM Release (x86)
         shell: pwsh
@@ -72,4 +85,5 @@ jobs:
           name: ClonePCM Pro ${{ steps.ver.outputs.tag }}
           files: |
             ClonePCM_Portable.exe
+            ClonePCM_J2534Spy.zip
             latest.json
