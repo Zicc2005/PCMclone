@@ -32,7 +32,7 @@ echo ========================================================
 echo  DA CAI CAP AO J2534 SPY THANH CONG!
 echo  Ten thiet bi trong PCMFlashPro/BoxSport:
 echo    Scanmatik - SM2 USB (ClonePCM Spy)
-echo  Log giao tiep & file flash se tu luu tai:
+echo  Log giao tiep va file flash se tu luu tai:
 echo    C:\ClonePCM_J2534_Log\
 echo ========================================================
 pause

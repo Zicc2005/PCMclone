@@ -6,26 +6,18 @@
 #include <string.h>
 #include <vector>
 #include <deque>
+#include <string>
 
 // SAE J2534-1 Constants
 #define STATUS_NOERROR          0x00
 #define ERR_BUFFER_EMPTY        0x10
-#define ERR_INVALID_DEVICE_ID   0x0E
-#define ERR_INVALID_CHANNEL_ID  0x0D
 
 #define CAN_PROTO               5
 #define ISO15765_PROTO          6
-#define ISO14230_PROTO          4
-#define ISO9141_PROTO           3
 
 #define GET_CONFIG              0x01
 #define SET_CONFIG              0x02
 #define READ_VBATT              0x03
-#define FIVE_BAUD_INIT          0x04
-#define FAST_INIT               0x05
-#define CLEAR_TX_BUFFER         0x07
-#define CLEAR_RX_BUFFER         0x08
-#define CLEAR_MSG_FILTERS       0x0A
 
 #pragma pack(push, 1)
 typedef struct _PASSTHRU_MSG {
@@ -47,11 +39,6 @@ typedef struct _SCONFIG_LIST {
     uint32_t NumOfParams;
     SCONFIG* ConfigPtr;
 } SCONFIG_LIST;
-
-typedef struct _SBYTE_ARRAY {
-    uint32_t NumOfBytes;
-    uint8_t* BytePtr;
-} SBYTE_ARRAY;
 #pragma pack(pop)
 
 static CRITICAL_SECTION g_cs;
@@ -67,6 +54,10 @@ static uint32_t g_lastTxId = 0x7E0;
 static uint32_t g_lastRxId = 0x7E8;
 static std::deque<PASSTHRU_MSG> g_rxQueue;
 
+// Log deduplication state
+static std::string g_lastTxKey;
+static uint32_t g_repeatCount = 0;
+
 static void EnsureLogOpen() {
     if (g_logFile) return;
     CreateDirectoryA("C:\\ClonePCM_J2534_Log", NULL);
@@ -77,14 +68,23 @@ static void EnsureLogOpen() {
               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
     fopen_s(&g_logFile, path, "a");
     if (g_logFile) {
-        fprintf(g_logFile, "=== ClonePCM J2534 Spy + Virtual ECU Started ===\n");
+        fprintf(g_logFile, "=== ClonePCM J2534 Spy v1.0.6 (Dedup + RawCAN ISO-TP) ===\n");
         fflush(g_logFile);
+    }
+}
+
+static void FlushRepeatSummary() {
+    if (g_repeatCount > 0 && g_logFile) {
+        fprintf(g_logFile, "  ... (goi tin tren lap lai them %u lan)\n", g_repeatCount);
+        fflush(g_logFile);
+        g_repeatCount = 0;
     }
 }
 
 static void Log(const char* fmt, ...) {
     EnsureLogOpen();
     if (!g_logFile) return;
+    FlushRepeatSummary();
     SYSTEMTIME st;
     GetLocalTime(&st);
     fprintf(g_logFile, "[%02d:%02d:%02d.%03d] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
@@ -96,18 +96,50 @@ static void Log(const char* fmt, ...) {
     fflush(g_logFile);
 }
 
+static std::string FormatHex(const uint8_t* data, uint32_t len) {
+    std::string out;
+    char buf[8];
+    uint32_t maxPrint = len > 64 ? 64 : len;
+    for (uint32_t i = 0; i < maxPrint; i++) {
+        sprintf_s(buf, "%02X ", data[i]);
+        out += buf;
+    }
+    if (len > 64) {
+        sprintf_s(buf, "+%uB", len - 64);
+        out += "... [";
+        out += buf;
+        out += "]";
+    }
+    return out;
+}
+
+static void LogTxDedup(const char* prefix, const uint8_t* data, uint32_t len) {
+    EnsureLogOpen();
+    if (!g_logFile) return;
+    std::string hex = FormatHex(data, len);
+    std::string key = std::string(prefix) + "|" + hex;
+    if (key == g_lastTxKey) {
+        g_repeatCount++;
+        return;
+    }
+    FlushRepeatSummary();
+    g_lastTxKey = key;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fprintf(g_logFile, "[%02d:%02d:%02d.%03d] %s (%u bytes): %s\n",
+            st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, prefix, len, hex.c_str());
+    fflush(g_logFile);
+}
+
 static void LogHex(const char* prefix, const uint8_t* data, uint32_t len) {
     EnsureLogOpen();
     if (!g_logFile) return;
+    FlushRepeatSummary();
     SYSTEMTIME st;
     GetLocalTime(&st);
-    fprintf(g_logFile, "[%02d:%02d:%02d.%03d] %s (%u bytes): ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, prefix, len);
-    uint32_t maxPrint = len > 64 ? 64 : len;
-    for (uint32_t i = 0; i < maxPrint; i++) {
-        fprintf(g_logFile, "%02X ", data[i]);
-    }
-    if (len > 64) fprintf(g_logFile, "... [+%u bytes]", len - 64);
-    fprintf(g_logFile, "\n");
+    std::string hex = FormatHex(data, len);
+    fprintf(g_logFile, "[%02d:%02d:%02d.%03d] %s (%u bytes): %s\n",
+            st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, prefix, len, hex.c_str());
     fflush(g_logFile);
 }
 
@@ -122,100 +154,125 @@ static void WriteBE32(uint8_t* p, uint32_t v) {
     p[3] = (uint8_t)(v & 0xFF);
 }
 
-static void QueueSimulatedResponse(uint32_t proto, uint32_t txFlags, uint32_t rxCanId, const uint8_t* body, uint32_t bodyLen) {
+static void QueueSimulatedResponse(uint32_t proto, uint32_t txFlags, uint32_t rxCanId, const uint8_t* body, uint32_t bodyLen, bool wrapRawIsoTp) {
     PASSTHRU_MSG rx = {};
     rx.ProtocolID = proto;
     rx.TxFlags = txFlags;
     rx.Timestamp = GetTickCount() * 1000;
     WriteBE32(rx.Data, rxCanId);
-    uint32_t copyLen = bodyLen > 4124 ? 4124 : bodyLen;
-    if (copyLen > 0) memcpy(rx.Data + 4, body, copyLen);
-    rx.DataSize = 4 + copyLen;
+
+    if (wrapRawIsoTp && bodyLen <= 7) {
+        uint8_t frame[8] = { 0 };
+        frame[0] = (uint8_t)bodyLen;
+        memcpy(frame + 1, body, bodyLen);
+        memcpy(rx.Data + 4, frame, 8);
+        rx.DataSize = 12;
+    } else {
+        uint32_t copyLen = bodyLen > 4124 ? 4124 : bodyLen;
+        if (copyLen > 0) memcpy(rx.Data + 4, body, copyLen);
+        rx.DataSize = 4 + copyLen;
+    }
+
     rx.ExtraDataIndex = rx.DataSize;
     g_rxQueue.push_back(rx);
-    LogHex("  -> SIM RX", rx.Data, rx.DataSize);
+    if (g_repeatCount == 0) {
+        LogHex("  -> SIM RX", rx.Data, rx.DataSize);
+    }
+}
+
+static uint32_t ResolveResponseCanId(uint32_t canId) {
+    if (canId == 0x3FE) return 0x3FD;
+    if (canId == 0x3FA) return 0x3F9;
+    if (canId == 0x612) return 0x611;
+    if (canId == 0x1FEA10F1) return 0x1FEAF110;
+    if ((canId & 0xFFFF0000) == 0x18DA0000) {
+        uint8_t ta = (canId >> 8) & 0xFF;
+        uint8_t sa = canId & 0xFF;
+        return 0x18DA0000 | ((uint32_t)sa << 8) | ta;
+    }
+    if (canId >= 0x700 && canId <= 0x7DF) return canId + 8;
+    return g_lastRxId;
 }
 
 static void HandleVirtualEcuTx(const PASSTHRU_MSG* tx) {
     if (tx->DataSize < 5) return;
     uint32_t canId = ReadBE32(tx->Data);
-    const uint8_t* body = tx->Data + 4;
-    uint32_t bodyLen = tx->DataSize - 4;
+    const uint8_t* rawBody = tx->Data + 4;
+    uint32_t rawLen = tx->DataSize - 4;
     g_lastTxId = canId;
+    uint32_t respId = ResolveResponseCanId(canId);
 
-    // Derive default RxId if not set by filter
-    uint32_t respId = g_lastRxId;
-    if ((canId & 0xFFFF0000) == 0x18DA0000) {
-        // 29-bit UDS physical addressing: swap TA/SA bytes
-        uint8_t ta = (canId >> 8) & 0xFF;
-        uint8_t sa = canId & 0xFF;
-        respId = 0x18DA0000 | ((uint32_t)sa << 8) | ta;
-    } else if (canId >= 0x700 && canId <= 0x7DF) {
-        respId = canId + 8;
+    // Unwrap ISO-TP single frame when sent over Raw CAN (Protocol=5)
+    bool isRawIsoTp = false;
+    const uint8_t* body = rawBody;
+    uint32_t bodyLen = rawLen;
+    if (tx->ProtocolID == CAN_PROTO && rawLen == 8 && rawBody[0] >= 1 && rawBody[0] <= 7) {
+        isRawIsoTp = true;
+        body = rawBody + 1;
+        bodyLen = rawBody[0];
     }
 
     uint8_t sid = body[0];
     if (sid == 0x10) {
         uint8_t sub = bodyLen > 1 ? body[1] : 0x01;
         uint8_t r[] = { 0x50, sub, 0x00, 0x32, 0x01, 0xF4 };
-        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r));
+        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r), isRawIsoTp);
     } else if (sid == 0x3E) {
         uint8_t r[] = { 0x7E, 0x00 };
-        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r));
+        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r), isRawIsoTp);
     } else if (sid == 0x22 && bodyLen >= 3) {
         uint8_t r[20] = { 0x62, body[1], body[2] };
-        const char* txt = "CLONEPCM_SIM";
-        memcpy(r + 3, txt, 12);
-        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, 15);
+        const char* txt = "CLONEPCM";
+        memcpy(r + 3, txt, 8);
+        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, isRawIsoTp ? 7 : 11, isRawIsoTp);
     } else if (sid == 0x27 && bodyLen >= 2) {
         uint8_t sub = body[1];
         if (sub & 1) {
             uint8_t r[] = { 0x67, sub, 0x11, 0x22, 0x33, 0x44 };
-            QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r));
+            QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r), isRawIsoTp);
         } else {
             uint8_t r[] = { 0x67, sub };
-            QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r));
+            QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r), isRawIsoTp);
         }
     } else if (sid == 0x19) {
         uint8_t r[] = { 0x59, 0x02, 0xFF };
-        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r));
+        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r), isRawIsoTp);
     } else if (sid == 0x14) {
         uint8_t r[] = { 0x54 };
-        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r));
+        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r), isRawIsoTp);
     } else if (sid == 0x31) {
         uint8_t sub = bodyLen > 1 ? body[1] : 0x01;
         uint8_t r1 = bodyLen > 2 ? body[2] : 0xFF;
         uint8_t r2 = bodyLen > 3 ? body[3] : 0x00;
         uint8_t r[] = { 0x71, sub, r1, r2, 0x00 };
-        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r));
+        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r), isRawIsoTp);
     } else if (sid == 0x34) {
         if (!g_flashBin) {
             CreateDirectoryA("C:\\ClonePCM_J2534_Log", NULL);
             fopen_s(&g_flashBin, "C:\\ClonePCM_J2534_Log\\captured_flash.bin", "wb");
         }
         uint8_t r[] = { 0x74, 0x20, 0x04, 0x00 };
-        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r));
+        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r), isRawIsoTp);
     } else if (sid == 0x36 && bodyLen >= 2) {
         if (g_flashBin && bodyLen > 2) {
             fwrite(body + 2, 1, bodyLen - 2, g_flashBin);
             fflush(g_flashBin);
         }
         uint8_t r[] = { 0x76, body[1] };
-        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r));
+        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r), isRawIsoTp);
     } else if (sid == 0x37) {
         if (g_flashBin) { fclose(g_flashBin); g_flashBin = NULL; }
         uint8_t r[] = { 0x77 };
-        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r));
+        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r), isRawIsoTp);
     } else if (sid == 0x11) {
         uint8_t r[] = { 0x51, bodyLen > 1 ? body[1] : (uint8_t)0x01 };
-        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r));
+        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r, sizeof(r), isRawIsoTp);
     } else if (sid == 0x23 && bodyLen >= 7) {
-        // ReadMemoryByAddress -> return deterministic pattern
         uint32_t reqLen = body[bodyLen - 1];
         if (reqLen == 0 || reqLen > 256) reqLen = 64;
         std::vector<uint8_t> r(1 + reqLen, 0xAA);
         r[0] = 0x63;
-        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r.data(), (uint32_t)r.size());
+        QueueSimulatedResponse(tx->ProtocolID, tx->TxFlags, respId, r.data(), (uint32_t)r.size(), false);
     }
 }
 
@@ -276,7 +333,7 @@ long __stdcall PassThruWriteMsgs(uint32_t ChannelID, PASSTHRU_MSG* pMsg, uint32_
         uint32_t canId = pMsg[i].DataSize >= 4 ? ReadBE32(pMsg[i].Data) : 0;
         char label[64];
         sprintf_s(label, "TX Ch=%u Proto=%u ID=0x%X", ChannelID, pMsg[i].ProtocolID, canId);
-        LogHex(label, pMsg[i].Data, pMsg[i].DataSize);
+        LogTxDedup(label, pMsg[i].Data, pMsg[i].DataSize);
         HandleVirtualEcuTx(&pMsg[i]);
     }
     LeaveCriticalSection(&g_cs);
@@ -322,7 +379,7 @@ long __stdcall PassThruStopPeriodicMsg(uint32_t ChannelID, uint32_t MsgID) {
 long __stdcall PassThruIoctl(uint32_t HandleID, uint32_t IoctlID, void* pInput, void* pOutput) {
     EnterCriticalSection(&g_cs);
     if (IoctlID == READ_VBATT && pOutput) {
-        *(uint32_t*)pOutput = 13800; // 13.8V
+        *(uint32_t*)pOutput = 13800;
         Log("PassThruIoctl(Handle=%u, READ_VBATT) -> 13800 mV", HandleID);
     } else if (IoctlID == SET_CONFIG && pInput) {
         SCONFIG_LIST* list = (SCONFIG_LIST*)pInput;
@@ -339,7 +396,7 @@ long __stdcall PassThruIoctl(uint32_t HandleID, uint32_t IoctlID, void* pInput, 
 
 long __stdcall PassThruReadVersion(uint32_t DeviceID, char* pFirmwareVersion, char* pDllVersion, char* pApiVersion) {
     if (pFirmwareVersion) strcpy_s(pFirmwareVersion, 80, "SM2-SPY-FW 2.21.22");
-    if (pDllVersion)      strcpy_s(pDllVersion, 80, "ClonePCM_J2534Spy 1.0");
+    if (pDllVersion)      strcpy_s(pDllVersion, 80, "ClonePCM_J2534Spy 1.0.6");
     if (pApiVersion)      strcpy_s(pApiVersion, 80, "04.04");
     EnterCriticalSection(&g_cs);
     Log("PassThruReadVersion(Dev=%u)", DeviceID);
@@ -375,6 +432,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         DisableThreadLibraryCalls(hinstDLL);
         InitializeCriticalSection(&g_cs);
     } else if (fdwReason == DLL_PROCESS_DETACH) {
+        FlushRepeatSummary();
         if (g_flashBin) { fclose(g_flashBin); g_flashBin = NULL; }
         if (g_logFile) { fclose(g_logFile); g_logFile = NULL; }
         DeleteCriticalSection(&g_cs);

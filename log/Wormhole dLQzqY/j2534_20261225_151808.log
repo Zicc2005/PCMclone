@@ -1,0 +1,10 @@
+=== ClonePCM J2534 Spy + Virtual ECU Started ===
+[15:18:08.822] PassThruOpen(pName=NULL) -> DeviceID=1
+[15:18:08.823] PassThruReadVersion(Dev=1)
+[15:18:08.828] PassThruIoctl(Handle=1, READ_VBATT) -> 13800 mV
+[15:18:09.318] PassThruConnect(Dev=1, Protocol=5, Flags=0x0, Baud=500000) -> ChannelID=100
+[15:18:09.319] PassThruIoctl(Handle=100, SET_CONFIG Param=0x3, Val=0x0)
+[15:18:09.323] PassThruStartMsgFilter(Ch=100, Type=1, Mask=0x7FF, Pattern=0x3FD, FlowCtrl=0x0) -> FilterID=1
+[15:18:25.705] PassThruStopMsgFilter(Ch=100, FilterID=1)
+[15:18:25.705] PassThruDisconnect(ChannelID=100)
+[15:18:25.706] PassThruClose(DeviceID=1)

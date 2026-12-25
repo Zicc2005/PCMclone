@@ -1,0 +1,5 @@
+=== ClonePCM J2534 Spy + Virtual ECU Started ===
+[15:28:23.749] PassThruOpen(pName=NULL) -> DeviceID=1
+[15:28:23.749] PassThruReadVersion(Dev=1)
+[15:28:23.749] PassThruIoctl(Handle=1, READ_VBATT) -> 13800 mV
+[15:28:32.518] PassThruClose(DeviceID=1)
